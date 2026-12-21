@@ -2,6 +2,7 @@
 using Dotmim.Sync.Web.Client;
 using Dotmim.Sync.Web.Server;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -86,7 +87,7 @@ namespace Microsoft.Extensions.DependencyInjection
             setup = setup ?? throw new ArgumentNullException(nameof(setup));
             scopeName ??= SyncOptions.DefaultScopeName;
 
-            serviceCollection.AddSingleton<IBatchCleanupService, BatchCleanupService>();
+            serviceCollection.TryAddSingleton<IBatchCleanupService, BatchCleanupService>();
 
             // Create orchestrator
             serviceCollection.AddScoped(sp => new WebServerAgent(provider, setup, options, webServerOptions, scopeName, identifier, sp.GetRequiredService<IBatchCleanupService>()));

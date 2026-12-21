@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -212,13 +213,38 @@ namespace Dotmim.Sync.Tests.UnitTests
             var expiredDir2 = CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-3));
 
             File.WriteAllText(Path.Combine(expiredDir1, "file.txt"), "content");
-            using var fileStream = File.Open(Path.Combine(expiredDir1, "file.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
 
-            var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(batchDir, retentionPeriod);
+            // An open file blocks deletion only on Windows; elsewhere a directory without write permission does.
+            FileStream fileStream = null;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                fileStream = File.Open(Path.Combine(expiredDir1, "file.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+            else
+            {
+#if NET8_0_OR_GREATER
+                File.SetUnixFileMode(expiredDir1, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+#else
+                return;
+#endif
+            }
 
-            Assert.Equal(1, result);
-            Assert.True(Directory.Exists(expiredDir1));
-            Assert.False(Directory.Exists(expiredDir2));
+            try
+            {
+                var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(batchDir, retentionPeriod);
+
+                Assert.Equal(1, result);
+                Assert.True(Directory.Exists(expiredDir1));
+                Assert.False(Directory.Exists(expiredDir2));
+            }
+            finally
+            {
+                fileStream?.Dispose();
+#if NET8_0_OR_GREATER
+                if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    File.SetUnixFileMode(expiredDir1, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+#endif
+            }
         }
 
         [Fact]
@@ -484,6 +510,16 @@ namespace Dotmim.Sync.Tests.UnitTests
         public async Task CleanupExpiredBatchesAsync_WhenDisabled_ShouldNotThrowOnMissingBatchDirectory()
         {
             var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(new SyncOptions { BatchDirectory = null });
+
+            Assert.Equal(0, result);
+        }
+
+        [Fact]
+        public async Task CleanupExpiredBatchesAsync_WithOptionsAndNoBatchDirectory_ShouldNotThrow()
+        {
+            var options = new SyncOptions { BatchDirectory = string.Empty, BatchRetentionPeriod = TimeSpan.FromHours(1) };
+
+            var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(options);
 
             Assert.Equal(0, result);
         }

@@ -25,7 +25,13 @@ namespace Dotmim.Sync
 
         /// <inheritdoc />
         public Task<int> CleanupExpiredBatchesAsync(SyncOptions options, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
-            => this.CleanupAsync(options.BatchDirectory, retentionPeriod, options.Logger, cancellationToken);
+        {
+            // Called at every session start: a misconfigured BatchDirectory must not fail the sync.
+            if (string.IsNullOrEmpty(options.BatchDirectory))
+                return Task.FromResult(0);
+
+            return this.CleanupAsync(options.BatchDirectory, retentionPeriod, options.Logger, cancellationToken);
+        }
 
         /// <inheritdoc/>
         public Task<int> CleanupExpiredBatchesAsync(string batchDirectory, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)

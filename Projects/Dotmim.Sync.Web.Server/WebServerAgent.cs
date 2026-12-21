@@ -331,6 +331,10 @@ namespace Dotmim.Sync.Web.Server
                     sessionCache = new SessionCache();
                     httpContext.Session.Set(sessionId, sessionCache);
                     httpContext.Session.SetString("session_id", sessionId);
+
+                    // The server never goes through InternalBeginSessionAsync, so a new HTTP session is its session start.
+                    if (this.RemoteOrchestrator.BatchCleanupService is { } cleanup)
+                        await cleanup.CleanupExpiredBatchesAsync(this.RemoteOrchestrator.Options, cancellationToken).ConfigureAwait(false);
                 }
 
                 // if sessionCache is still null, then we are in a step where it should not be null.

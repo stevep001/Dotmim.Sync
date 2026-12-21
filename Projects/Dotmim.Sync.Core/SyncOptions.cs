@@ -107,7 +107,12 @@ namespace Dotmim.Sync
         /// <summary>
         /// Gets or sets how long a batch directory is kept before a later session start deletes it.
         /// Default: <see cref="TimeSpan.Zero"/>, which disables the cleanup.
-        /// On a server, set it longer than the longest sync session, or the batches of a session still in progress can be deleted.
+        /// Every directory under <see cref="BatchDirectory"/> whose name starts with a timestamp is a candidate, including:
+        /// <list type="bullet">
+        /// <item>batches of a session still in progress: on a server, set this longer than the longest sync session;</item>
+        /// <item>error batches kept for <c>ErrorResolution.RetryOnNextSync</c>, which are lost if not retried in time;</item>
+        /// <item>batches of other applications sharing the default batch directory: give each application its own.</item>
+        /// </list>
         /// </summary>
         public TimeSpan BatchRetentionPeriod { get; set; }
 
