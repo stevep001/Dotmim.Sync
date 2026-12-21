@@ -4,6 +4,7 @@ using Dotmim.Sync.Extensions;
 using Dotmim.Sync.Serialization;
 using Dotmim.Sync.Web.Client;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -333,8 +334,18 @@ namespace Dotmim.Sync.Web.Server
                     httpContext.Session.SetString("session_id", sessionId);
 
                     // The server never goes through InternalBeginSessionAsync, so a new HTTP session is its session start.
+                    // Housekeeping only: a cleanup failure must not fail the client's first request.
                     if (this.RemoteOrchestrator.BatchCleanupService is { } cleanup)
-                        await cleanup.CleanupExpiredBatchesAsync(this.RemoteOrchestrator.Options, cancellationToken).ConfigureAwait(false);
+                    {
+                        try
+                        {
+                            await cleanup.CleanupExpiredBatchesAsync(this.RemoteOrchestrator.Options, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (!(ex is OperationCanceledException))
+                        {
+                            this.RemoteOrchestrator.Options.Logger?.LogWarning(ex, "Batch cleanup failed at session start");
+                        }
+                    }
                 }
 
                 // if sessionCache is still null, then we are in a step where it should not be null.
