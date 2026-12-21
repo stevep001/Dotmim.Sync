@@ -1,3 +1,4 @@
+using Dotmim.Sync.Batch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -441,20 +442,82 @@ namespace Dotmim.Sync.Tests.UnitTests
         }
 
         [Fact]
-        public async Task CleanupExpiredBatchesAsync_WithCancellationDuringCleanup_ShouldStopGracefully()
+        public async Task CleanupExpiredBatchesAsync_WithCancelledToken_ShouldThrowAndDeleteNothing()
         {
             var batchDir = Path.Combine(this.tempDirectory, "batch_cancellation");
             Directory.CreateDirectory(batchDir);
 
             var retentionPeriod = TimeSpan.FromHours(1);
-            CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-2));
-            CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-3));
+            var expiredDir1 = CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-2));
+            var expiredDir2 = CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-3));
 
             using var cts = new CancellationTokenSource();
-            cts.CancelAfter(1);
+            cts.Cancel();
 
-            await Assert.ThrowsAsync<TaskCanceledException>(
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => this.batchCleanupService.CleanupExpiredBatchesAsync(batchDir, retentionPeriod, cts.Token));
+
+            Assert.True(Directory.Exists(expiredDir1));
+            Assert.True(Directory.Exists(expiredDir2));
+        }
+
+        [Fact]
+        public void SyncOptions_BatchRetentionPeriod_DefaultsToDisabled()
+        {
+            Assert.Equal(TimeSpan.Zero, new SyncOptions().BatchRetentionPeriod);
+        }
+
+        [Fact]
+        public async Task CleanupExpiredBatchesAsync_WithDefaultOptions_ShouldDeleteNothing()
+        {
+            var batchDir = Path.Combine(this.tempDirectory, "batch_default");
+            Directory.CreateDirectory(batchDir);
+            var expiredDir = CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddDays(-30));
+
+            var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(new SyncOptions { BatchDirectory = batchDir });
+
+            Assert.Equal(0, result);
+            Assert.True(Directory.Exists(expiredDir));
+        }
+
+        [Fact]
+        public async Task CleanupExpiredBatchesAsync_WhenDisabled_ShouldNotThrowOnMissingBatchDirectory()
+        {
+            var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(new SyncOptions { BatchDirectory = null });
+
+            Assert.Equal(0, result);
+        }
+
+        [Fact]
+        public async Task CleanupExpiredBatchesAsync_WithNegativeRetentionPeriod_ShouldDeleteNothing()
+        {
+            var batchDir = Path.Combine(this.tempDirectory, "batch_negative");
+            Directory.CreateDirectory(batchDir);
+            var dir = CreateTestBatchDirectory(batchDir, DateTime.UtcNow.AddHours(-2));
+
+            var result = await this.batchCleanupService.CleanupExpiredBatchesAsync(batchDir, TimeSpan.FromHours(-1));
+
+            Assert.Equal(0, result);
+            Assert.True(Directory.Exists(dir));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("WEB_REMOTE_GETCHANGES")]
+        [InlineData("WEB_SNAPSHOT_GETCHANGES")]
+        public void NewDirectoryName_ShouldBeRecognizedByCleanup(string info)
+        {
+            var name = BatchInfo.NewDirectoryName(info);
+            var created = DateTime.UtcNow;
+
+            var cutoffAfterCreation = created.AddMinutes(2).ToString(BatchCleanupService.TimestampFormat, CultureInfo.InvariantCulture);
+            var cutoffBeforeCreation = created.AddMinutes(-2).ToString(BatchCleanupService.TimestampFormat, CultureInfo.InvariantCulture);
+
+            Assert.True(BatchCleanupService.IsExpired(name, cutoffAfterCreation));
+            Assert.False(BatchCleanupService.IsExpired(name, cutoffBeforeCreation));
+
+            if (info != null)
+                Assert.EndsWith($"_{info}", name);
         }
 
         private string CreateTestBatchDirectory(string parentDir, DateTime timestamp, string customName = null)

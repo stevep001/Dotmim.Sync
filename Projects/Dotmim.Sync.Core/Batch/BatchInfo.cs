@@ -21,9 +21,7 @@ namespace Dotmim.Sync.Batch
         {
             this.BatchPartsInfo = [];
             this.DirectoryRoot = SyncOptions.GetDefaultUserBatchDirectory();
-            
-            // Note: It is important for the folder to start with the date information yyyyMMddHHmm so the batch cleanup service can easily find expired batch data and clean it up!
-            this.DirectoryName = string.Concat(DateTime.UtcNow.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture), Path.GetRandomFileName().Replace(".", string.Empty, SyncGlobalization.DataSourceStringComparison));
+            this.DirectoryName = NewDirectoryName();
         }
 
         /// <inheritdoc cref="BatchInfo"/>
@@ -31,11 +29,20 @@ namespace Dotmim.Sync.Batch
             : this()
         {
             this.DirectoryRoot = rootDirectory;
+            this.DirectoryName = string.IsNullOrEmpty(directoryName) ? NewDirectoryName(info) : directoryName;
+        }
 
-            // Note: It is important for the folder to start with the date information yyyyMMddHHmm so the batch cleanup service can easily find expired batch data and clean it up!
-            var randomName = string.Concat(DateTime.UtcNow.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture), Path.GetRandomFileName().Replace(".", string.Empty, SyncGlobalization.DataSourceStringComparison));
-            randomName = string.IsNullOrEmpty(info) ? randomName : $"{randomName}_{info}";
-            this.DirectoryName = string.IsNullOrEmpty(directoryName) ? randomName : directoryName;
+        /// <summary>
+        /// Builds a unique batch directory name. It must start with a UTC timestamp in
+        /// <see cref="BatchCleanupService.TimestampFormat"/>: the cleanup service uses that prefix to find expired directories.
+        /// </summary>
+        internal static string NewDirectoryName(string info = null)
+        {
+            var name = string.Concat(
+                DateTime.UtcNow.ToString(BatchCleanupService.TimestampFormat, CultureInfo.InvariantCulture),
+                Path.GetRandomFileName().Replace(".", string.Empty, SyncGlobalization.DataSourceStringComparison));
+
+            return string.IsNullOrEmpty(info) ? name : $"{name}_{info}";
         }
 
         /// <summary>

@@ -25,7 +25,7 @@ namespace Dotmim.Sync.Web.Client
             {
                 // Generate a batch directory
                 var batchDirectoryRoot = this.Options.BatchDirectory;
-                var batchDirectoryName = string.Concat("WEB_SNAPSHOT_GETCHANGES_", DateTime.UtcNow.ToString("yyyy_MM_dd_ss", CultureInfo.InvariantCulture), Path.GetRandomFileName().Replace(".", string.Empty));
+                var batchDirectoryName = BatchInfo.NewDirectoryName("WEB_SNAPSHOT_GETCHANGES");
                 var batchDirectoryFullPath = Path.Combine(batchDirectoryRoot, batchDirectoryName);
 
                 // Firstly, get the snapshot summary

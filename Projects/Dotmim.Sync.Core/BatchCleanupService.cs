@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -14,37 +15,78 @@ namespace Dotmim.Sync
     public class BatchCleanupService : IBatchCleanupService
     {
         /// <summary>
-        /// 
+        /// UTC timestamp format that every batch directory name starts with.
         /// </summary>
-        /// <param name="options"></param>
-        /// <param name="cancellationToken"></param>
-        /// <returns></returns>
-        /// <exception cref="NotImplementedException"></exception>
-        public Task<int> CleanupExpiredBatchesAsync(SyncOptions options, CancellationToken cancellationToken = default)
-        {
-            return this.CleanupExpiredBatchesAsync(options.BatchDirectory, options.BatchRetentionPeriod, cancellationToken);
-        }
+        public const string TimestampFormat = "yyyyMMddHHmm";
 
         /// <inheritdoc />
-        public Task<int> CleanupExpiredBatchesAsync(SyncOptions options, TimeSpan retentionPeriod,
-            CancellationToken cancellationToken = default)
-        {
-            return this.CleanupExpiredBatchesAsync(options.BatchDirectory, retentionPeriod, cancellationToken);
-        }
+        public Task<int> CleanupExpiredBatchesAsync(SyncOptions options, CancellationToken cancellationToken = default)
+            => this.CleanupExpiredBatchesAsync(options, options.BatchRetentionPeriod, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<int> CleanupExpiredBatchesAsync(SyncOptions options, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
+            => this.CleanupAsync(options.BatchDirectory, retentionPeriod, options.Logger, cancellationToken);
 
         /// <inheritdoc/>
-        public async Task<int> CleanupExpiredBatchesAsync(string batchDirectory, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
+        public Task<int> CleanupExpiredBatchesAsync(string batchDirectory, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
+            => this.CleanupAsync(batchDirectory, retentionPeriod, null, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<IList<string>> GetExpiredBatchDirectoriesAsync(SyncOptions options, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
+            => this.GetExpiredBatchDirectoriesAsync(options.BatchDirectory, retentionPeriod, cancellationToken);
+
+        /// <inheritdoc/>
+        public async Task<IList<string>> GetExpiredBatchDirectoriesAsync(string batchDirectory, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(batchDirectory))
                 throw new ArgumentException("Batch directory cannot be null or empty.", nameof(batchDirectory));
 
-            if (!Directory.Exists(batchDirectory))
+            if (!Directory.Exists(batchDirectory) || retentionPeriod <= TimeSpan.Zero)
+                return new List<string>();
+
+            var cutoffTimestamp = (DateTime.UtcNow - retentionPeriod).ToString(TimestampFormat, CultureInfo.InvariantCulture);
+
+            return await Task.Run(
+                () =>
+                {
+                    try
+                    {
+                        return (IList<string>)Directory.EnumerateDirectories(batchDirectory)
+                            .Where(dir => IsExpired(Path.GetFileName(dir), cutoffTimestamp))
+                            .OrderBy(Path.GetFileName)
+                            .ToList();
+                    }
+                    catch (IOException)
+                    {
+                        return new List<string>();
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        return new List<string>();
+                    }
+                }, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether a directory name carries a timestamp prefix at or before the cutoff. Names without the prefix are never expired.
+        /// </summary>
+        internal static bool IsExpired(string directoryName, string cutoffTimestamp)
+        {
+            var length = TimestampFormat.Length;
+
+            return directoryName != null
+                && directoryName.Length >= length
+                && directoryName.Take(length).All(char.IsDigit)
+                && string.CompareOrdinal(directoryName.Substring(0, length), cutoffTimestamp) <= 0;
+        }
+
+        private async Task<int> CleanupAsync(string batchDirectory, TimeSpan retentionPeriod, ILogger logger, CancellationToken cancellationToken)
+        {
+            // Checked before the directory so a disabled cleanup never throws on a missing BatchDirectory.
+            if (retentionPeriod <= TimeSpan.Zero)
                 return 0;
 
-            if (retentionPeriod == TimeSpan.Zero)
-                return 0; // Time-based cleanup disabled
-
-            var expiredDirectories = await GetExpiredBatchDirectoriesAsync(batchDirectory, retentionPeriod, cancellationToken).ConfigureAwait(false);
+            var expiredDirectories = await this.GetExpiredBatchDirectoriesAsync(batchDirectory, retentionPeriod, cancellationToken).ConfigureAwait(false);
 
             int cleanedCount = 0;
 
@@ -52,6 +94,7 @@ namespace Dotmim.Sync
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                // One undeletable directory (locked file, concurrent session already removed it) must not fail the sync.
                 try
                 {
                     if (Directory.Exists(directory))
@@ -60,61 +103,13 @@ namespace Dotmim.Sync
                         cleanedCount++;
                     }
                 }
-                catch (Exception)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    // Log if needed, but don't fail the entire operation for one directory
-                    // Individual directory cleanup failures should not break the batch cleanup
+                    logger?.LogWarning(ex, "Could not delete expired batch directory {Directory}", directory);
                 }
             }
 
             return cleanedCount;
-        }
-
-        /// <inheritdoc />
-        public Task<IList<string>> GetExpiredBatchDirectoriesAsync(SyncOptions options, TimeSpan retentionPeriod,
-            CancellationToken cancellationToken = default)
-        {
-            return this.GetExpiredBatchDirectoriesAsync(options.BatchDirectory, retentionPeriod, cancellationToken);
-        }
-
-        /// <inheritdoc/>
-        public async Task<IList<string>> GetExpiredBatchDirectoriesAsync(string batchDirectory, TimeSpan retentionPeriod, CancellationToken cancellationToken = default)
-        {
-            if (string.IsNullOrEmpty(batchDirectory))
-                throw new ArgumentException("Batch directory cannot be null or empty.", nameof(batchDirectory));
-
-            if (!Directory.Exists(batchDirectory))
-                return new List<string>();
-
-            if (retentionPeriod == TimeSpan.Zero)
-                return new List<string>(); // Time-based cleanup disabled
-
-            // Calculate cutoff timestamp and format it as yyyyMMddHHmm
-            var cutoffTime = DateTime.UtcNow - retentionPeriod;
-            var cutoffTimestamp = cutoffTime.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
-
-            return await Task.Run(() =>
-            {
-                try
-                {
-                    return Directory.EnumerateDirectories(batchDirectory)
-                        .Where(dir =>
-                        {
-                            var directoryName = Path.GetFileName(dir);
-                            // Directory must start with yyyyMMddHHmm format and be older than cutoff
-                            return directoryName.Length >= 12 &&
-                                   directoryName.Substring(0, 12).All(char.IsDigit) &&
-                                   string.Compare(directoryName.Substring(0, 12), cutoffTimestamp, StringComparison.Ordinal) <= 0;
-                        })
-                        .OrderBy(Path.GetFileName)
-                        .ToList();
-                }
-                catch (Exception)
-                {
-                    // Return empty list if directory enumeration fails
-                    return new List<string>();
-                }
-            }, cancellationToken).ConfigureAwait(false);
         }
     }
 }

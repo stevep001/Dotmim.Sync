@@ -105,16 +105,11 @@ namespace Dotmim.Sync
         public TransactionMode TransactionMode { get; set; }
 
         /// <summary>
-        /// Gets or sets the batch retention period before automatic cleanup.
-        /// Default: 1 hour. Set to TimeSpan.Zero to disable time-based cleanup.
+        /// Gets or sets how long a batch directory is kept before a later session start deletes it.
+        /// Default: <see cref="TimeSpan.Zero"/>, which disables the cleanup.
+        /// On a server, set it longer than the longest sync session, or the batches of a session still in progress can be deleted.
         /// </summary>
         public TimeSpan BatchRetentionPeriod { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether to perform immediate cleanup on session end.
-        /// If false, relies on time-based cleanup. Default: false (deferred cleanup).
-        /// </summary>
-        public bool BatchCleanupWhenSessionEnds { get; set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="SyncOptions"/> class.
@@ -133,7 +128,6 @@ namespace Dotmim.Sync
             this.Logger = new SyncLogger().AddDebug();
             this.ProgressLevel = SyncProgressLevel.Information;
             this.TransactionMode = TransactionMode.AllOrNothing;
-            this.BatchRetentionPeriod = TimeSpan.FromHours(1);
         }
 
         /// <summary>
