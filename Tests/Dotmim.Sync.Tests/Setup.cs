@@ -297,6 +297,7 @@ namespace Dotmim.Sync.Tests
             return provider;
         }
     }
+
     public class SqlServerHttpScenarioTests : HttpScenarioTests
     {
         public SqlServerHttpScenarioTests(ITestOutputHelper output, DatabaseServerFixture fixture)

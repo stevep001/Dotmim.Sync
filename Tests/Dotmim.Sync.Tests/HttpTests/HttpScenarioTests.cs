@@ -193,6 +193,7 @@ namespace Dotmim.Sync.Tests.IntegrationTests
             var serviceUri = this.StartServer(this.GetFilteredSetup(), NewServerOptions());
             var rowsCount1 = this.serverProvider.GetDatabaseFilteredRowsCount();
             var rowsCount2 = this.serverProvider.GetDatabaseFilteredRowsCount(AdventureWorksContext.CustomerId2ForFilter);
+            Assert.NotEqual(rowsCount1, rowsCount2);
             var parameters2 = new SyncParameters(
                 ("CustomerID", AdventureWorksContext.CustomerId2ForFilter),
                 ("custID", AdventureWorksContext.CustomerId2ForFilter));
@@ -410,18 +411,29 @@ namespace Dotmim.Sync.Tests.IntegrationTests
         [Fact]
         public async Task Error_AllOrNothingWithThrow_RollsBackEveryTableOnServer()
         {
-            var serviceUri = this.StartServerThatBreaksProductForeignKey(NewServerOptions());
+            var productCategoriesAppliedOnServer = 0;
+            var serviceUri = this.StartServerThatBreaksProductForeignKey(NewServerOptions(), agent =>
+                agent.RemoteOrchestrator.OnTableChangesApplied(args =>
+                {
+                    if (args.TableChangesApplied.TableName == "ProductCategory")
+                        productCategoriesAppliedOnServer += args.TableChangesApplied.Applied;
+                }));
 
             foreach (var clientProvider in this.clientsProvider)
             {
                 await new SyncAgent(clientProvider, new WebRemoteOrchestrator(serviceUri), NewClientOptions()).SynchronizeAsync();
+                productCategoriesAppliedOnServer = 0;
 
                 var productCategory = await clientProvider.AddProductCategoryAsync();
                 var product = await clientProvider.AddProductAsync(productCategoryId: productCategory.ProductCategoryId);
 
                 var agent = new SyncAgent(clientProvider, new WebRemoteOrchestrator(serviceUri), NewClientOptions());
-                await Assert.ThrowsAnyAsync<SyncException>(() => agent.SynchronizeAsync());
+                var exception = await Assert.ThrowsAsync<HttpSyncWebException>(() => agent.SynchronizeAsync());
 
+                // The category was applied inside the transaction before Product failed, then rolled back.
+                Assert.Equal(1, productCategoriesAppliedOnServer);
+                Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+                Assert.NotNull(await clientProvider.GetProductCategoryAsync(productCategory.ProductCategoryId));
                 Assert.Null(await this.serverProvider.GetProductCategoryAsync(productCategory.ProductCategoryId));
                 Assert.Null(await this.serverProvider.GetProductAsync(product.ProductId));
             }
@@ -490,7 +502,7 @@ namespace Dotmim.Sync.Tests.IntegrationTests
 
             foreach (var clientProvider in this.clientsProvider)
             {
-                var orchestrator = new WebRemoteOrchestrator($"http://localhost:{port}/", syncPolicy: SyncPolicy.WaitAndRetry(0, TimeSpan.Zero));
+                var orchestrator = new WebRemoteOrchestrator($"http://127.0.0.1:{port}/", syncPolicy: SyncPolicy.WaitAndRetry(0, TimeSpan.Zero));
                 var agent = new SyncAgent(clientProvider, orchestrator, NewClientOptions());
 
                 var exception = await Assert.ThrowsAsync<HttpSyncWebException>(() => agent.SynchronizeAsync());
