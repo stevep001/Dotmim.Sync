@@ -42,6 +42,8 @@ jobs:
           - { name: "SQL Server CT TCP filters", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerChangeTrackingTcpFilterTests." }
           - { name: "SQL Server HTTP", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerHttpTests." }
           - { name: "SQL Server CT HTTP", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerChangeTrackingHttpFilterTests." }
+          - { name: "SQL Server HTTP scenarios", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerHttpScenarioTests." }
+          - { name: "SQL Server CT HTTP scenarios", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerChangeTrackingHttpScenarioTests." }
           - { name: "SQL Server conflicts", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerConflictTests." }
           - { name: "SQL Server CT conflicts", db: sqlserver, filter: "Dotmim.Sync.Tests.SqlServerChangeTrackingConflictTests." }
 

@@ -297,6 +297,52 @@ namespace Dotmim.Sync.Tests
             return provider;
         }
     }
+    public class SqlServerHttpScenarioTests : HttpScenarioTests
+    {
+        public SqlServerHttpScenarioTests(ITestOutputHelper output, DatabaseServerFixture fixture)
+            : base(output, fixture)
+        {
+        }
+
+        public override ProviderType ServerProviderType => ProviderType.Sql;
+
+        private string sqlClientRandomDatabaseName = HelperDatabase.GetRandomName("https_sql_");
+
+        public override IEnumerable<CoreProvider> GetClientProviders()
+        {
+            yield return HelperDatabase.GetSyncProvider(ProviderType.Sql, this.sqlClientRandomDatabaseName, true);
+        }
+    }
+
+    public class SqlServerChangeTrackingHttpScenarioTests : HttpScenarioTests
+    {
+        public SqlServerChangeTrackingHttpScenarioTests(ITestOutputHelper output, DatabaseServerFixture fixture)
+            : base(output, fixture)
+        {
+        }
+
+        public override ProviderType ServerProviderType => ProviderType.Sql;
+
+        private string sqlClientRandomDatabaseName = HelperDatabase.GetRandomName("httpsct_cli_");
+        private string sqlServerRandomDatabaseName = HelperDatabase.GetRandomName("httpsct_srv_");
+
+        public override IEnumerable<CoreProvider> GetClientProviders()
+        {
+            var cstring = HelperDatabase.GetSqlDatabaseConnectionString(this.sqlClientRandomDatabaseName);
+            var provider = new SqlSyncChangeTrackingProvider(cstring);
+            provider.UseFallbackSchema(true);
+            yield return provider;
+        }
+
+        public override CoreProvider GetServerProvider()
+        {
+            var cstring = HelperDatabase.GetSqlDatabaseConnectionString(this.sqlServerRandomDatabaseName);
+            var provider = new SqlSyncChangeTrackingProvider(cstring);
+            provider.UseFallbackSchema(true);
+            return provider;
+        }
+    }
+
     public class SqlServerConflictTests : TcpConflictsTests
     {
         public SqlServerConflictTests(ITestOutputHelper output, DatabaseServerFixture fixture)
