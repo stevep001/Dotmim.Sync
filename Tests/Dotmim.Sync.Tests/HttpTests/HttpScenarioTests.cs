@@ -382,6 +382,83 @@ namespace Dotmim.Sync.Tests.IntegrationTests
             }
         }
 
+        /// <summary>
+        /// The client owns the row and only uploads it; the server owns one column the client never receives.
+        /// A server handler merges on conflict so the client's row is stored with the server's column kept.
+        /// The merge only protects the column once: the merged row is no newer than the client's last sync,
+        /// so the next upload of the row is not a conflict and overwrites the column.
+        /// </summary>
+        [Fact]
+        public async Task Conflict_UploadOnlyServerMergeRow_ServerOwnedColumnIsLostOnTheNextUpload()
+        {
+            const string serverOwnedValue = "SRV OWNED";
+
+            var setup = this.GetSetup();
+            foreach (var table in setup.Tables)
+                table.SyncDirection = SyncDirection.UploadOnly;
+
+            var handlerCalls = 0;
+            var serviceUri = this.StartServer(setup, NewServerOptions(), agent =>
+            {
+                agent.Options.ConflictResolutionPolicy = ConflictResolutionPolicy.ClientWins;
+                agent.RemoteOrchestrator.OnApplyChangesConflictOccured(async args =>
+                {
+                    handlerCalls++;
+                    var conflict = await args.GetSyncConflictAsync();
+
+                    // On the server, local is the server row and remote is the uploaded client row.
+                    var clientRow = conflict.RemoteRow;
+                    clientRow["Attribute With Space"] = conflict.LocalRow["Attribute With Space"];
+                    args.Resolution = ConflictResolution.MergeRow;
+                    args.FinalRow = clientRow;
+                });
+            });
+
+            foreach (var clientProvider in this.clientsProvider)
+            {
+                handlerCalls = 0;
+                Task<SyncResult> SyncAsync() => new SyncAgent(clientProvider, new WebRemoteOrchestrator(serviceUri), NewClientOptions()).SynchronizeAsync();
+
+                await SyncAsync();
+
+                var productCategoryId = HelperDatabase.GetRandomName().ToUpperInvariant().Substring(0, 6);
+                await clientProvider.AddProductCategoryAsync(productCategoryId);
+                var s = await SyncAsync();
+                Assert.Equal(1, s.TotalChangesUploadedToServer);
+
+                var pc = await this.serverProvider.GetProductCategoryAsync(productCategoryId);
+                pc.AttributeWithSpace = serverOwnedValue;
+                await this.serverProvider.UpdateProductCategoryAsync(pc);
+
+                // First client edit after the server wrote its column: a conflict, resolved by the merge.
+                pc = await clientProvider.GetProductCategoryAsync(productCategoryId);
+                pc.Name = "CLI 1 " + HelperDatabase.GetRandomName();
+                await clientProvider.UpdateProductCategoryAsync(pc);
+                s = await SyncAsync();
+
+                Assert.Equal(1, handlerCalls);
+                Assert.Equal(1, s.TotalChangesUploadedToServer);
+                Assert.Equal(0, s.TotalChangesDownloadedFromServer);
+                pc = await this.serverProvider.GetProductCategoryAsync(productCategoryId);
+                Assert.StartsWith("CLI 1", pc.Name);
+                Assert.Equal(serverOwnedValue, pc.AttributeWithSpace);
+
+                // Second client edit of the same row. The client still has no value for the server's column.
+                pc = await clientProvider.GetProductCategoryAsync(productCategoryId);
+                Assert.Null(pc.AttributeWithSpace);
+                pc.Name = "CLI 2 " + HelperDatabase.GetRandomName();
+                await clientProvider.UpdateProductCategoryAsync(pc);
+                s = await SyncAsync();
+
+                Assert.Equal(1, handlerCalls);
+                Assert.Equal(1, s.TotalChangesUploadedToServer);
+                Assert.Equal(0, s.TotalResolvedConflicts);
+                pc = await this.serverProvider.GetProductCategoryAsync(productCategoryId);
+                Assert.StartsWith("CLI 2", pc.Name);
+                Assert.Null(pc.AttributeWithSpace);
+            }
+        }
+
         // ------------------------------------------------------------------------
         // Server-side apply errors
         // ------------------------------------------------------------------------
