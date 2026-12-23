@@ -385,8 +385,10 @@ namespace Dotmim.Sync.Tests.IntegrationTests
         /// <summary>
         /// The client owns the row and only uploads it; the server owns one column the client never receives.
         /// A server handler merges on conflict so the client's row is stored with the server's column kept.
-        /// The merge only protects the column once: the merged row is no newer than the client's last sync,
-        /// so the next upload of the row is not a conflict and overwrites the column.
+        /// The merge only protects the column once. The server reads its timestamp after applying the upload,
+        /// so the merged row is no newer than the client's last sync: the next upload of the row is not a
+        /// conflict and overwrites the column. This is the library working as designed, pinned here because
+        /// a merge handler alone looks like it protects the column.
         /// </summary>
         [Fact]
         public async Task Conflict_UploadOnlyServerMergeRow_ServerOwnedColumnIsLostOnTheNextUpload()
@@ -406,11 +408,9 @@ namespace Dotmim.Sync.Tests.IntegrationTests
                     handlerCalls++;
                     var conflict = await args.GetSyncConflictAsync();
 
-                    // On the server, local is the server row and remote is the uploaded client row.
-                    var clientRow = conflict.RemoteRow;
-                    clientRow["Attribute With Space"] = conflict.LocalRow["Attribute With Space"];
+                    // On the server, local is the server row; the final row starts as the uploaded client row.
                     args.Resolution = ConflictResolution.MergeRow;
-                    args.FinalRow = clientRow;
+                    args.FinalRow["Attribute With Space"] = conflict.LocalRow["Attribute With Space"];
                 });
             });
 
@@ -438,7 +438,7 @@ namespace Dotmim.Sync.Tests.IntegrationTests
 
                 Assert.Equal(1, handlerCalls);
                 Assert.Equal(1, s.TotalChangesUploadedToServer);
-                Assert.Equal(0, s.TotalChangesDownloadedFromServer);
+                Assert.Equal(1, s.TotalResolvedConflicts);
                 pc = await this.serverProvider.GetProductCategoryAsync(productCategoryId);
                 Assert.StartsWith("CLI 1", pc.Name);
                 Assert.Equal(serverOwnedValue, pc.AttributeWithSpace);
